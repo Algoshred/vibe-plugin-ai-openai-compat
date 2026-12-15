@@ -683,6 +683,17 @@ class CodexProvider implements AIAgentProvider {
       .catch(() => {});
   }
 
+  dispose(): void {
+    this.sessions.clear();
+    this.cachedApiKey = undefined;
+    this.cachedBaseUrl = undefined;
+    this.adapter = null;
+    this.activeMode = null;
+    this.hostServices = null;
+    this.logIngester = null;
+    this.logger = null;
+  }
+
   /** Resolve the API key: env → cache → agent config bag. */
   private async resolveApiKey(): Promise<string | undefined> {
     const envKey = process.env["OPENAI_COMPAT_API_KEY"]?.trim();
@@ -1199,44 +1210,49 @@ function createPrereqsRoutes() {
 const PLUGIN_NAME = PROVIDER_NAME;
 const PLUGIN_VERSION = "1.0.0";
 
-const provider = new CodexProvider();
-
-const lifecycle = createLifecycleHooks({
-  name: PLUGIN_NAME,
-  telemetryEventName: "ai.provider.ready",
-  onInit: (hostServices: HostServices) => {
-    provider.setHostServices(hostServices);
-    new TelemetryEmitter(PLUGIN_NAME, PLUGIN_VERSION, hostServices).emit(
-      "ai.provider.ready",
-      { provider: PLUGIN_NAME },
-    );
-  },
-  onShutdown: () => {
-    for (const [id] of (provider as CodexProvider)["sessions"]) {
-      provider.destroySession(id).catch(() => {});
-    }
-  },
-});
-
 type CodexVibePlugin = VibePlugin & {
   providers?: { ai?: AIAgentProvider };
 };
 
-export const createPlugin = (_ctx: ProfileContext): CodexVibePlugin => ({
-  capabilities: {
-    secrets: "read",
-    subprocess: true,
-    gateway: false,
-    telemetry: true,
-  },
-  name: PLUGIN_NAME,
-  version: PLUGIN_VERSION,
-  description: "OpenAI-compatible AI provider for VibeControls (SDK mode)",
-  tags: ["provider", "integration"],
-  apiPrefix: API_PREFIX,
-  prerequisites: [],
-  providers: { ai: provider },
-  createRoutes: () => createPrereqsRoutes(),
-  onServerStart: lifecycle.onServerStart,
-  onServerStop: lifecycle.onServerStop,
-});
+export const createPlugin = (_ctx: ProfileContext): CodexVibePlugin => {
+  const provider = new CodexProvider();
+
+  const lifecycle = createLifecycleHooks({
+    name: PLUGIN_NAME,
+    telemetryEventName: "ai.provider.ready",
+    onInit: (hostServices: HostServices) => {
+      provider.setHostServices(hostServices);
+      new TelemetryEmitter(PLUGIN_NAME, PLUGIN_VERSION, hostServices).emit(
+        "ai.provider.ready",
+        { provider: PLUGIN_NAME },
+      );
+    },
+    onShutdown: async () => {
+      await Promise.all(
+        Array.from(provider["sessions"].keys()).map((id) =>
+          provider.destroySession(id).catch(() => {}),
+        ),
+      );
+      provider.dispose();
+    },
+  });
+
+  return {
+    capabilities: {
+      secrets: "read",
+      subprocess: true,
+      gateway: false,
+      telemetry: true,
+    },
+    name: PLUGIN_NAME,
+    version: PLUGIN_VERSION,
+    description: "OpenAI-compatible AI provider for VibeControls (SDK mode)",
+    tags: ["provider", "integration"],
+    apiPrefix: API_PREFIX,
+    prerequisites: [],
+    providers: { ai: provider },
+    createRoutes: () => createPrereqsRoutes(),
+    onServerStart: lifecycle.onServerStart,
+    onServerStop: lifecycle.onServerStop,
+  };
+};
