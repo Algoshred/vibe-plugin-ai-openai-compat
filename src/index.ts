@@ -25,6 +25,14 @@ import {
 
 type ProviderMode = "sdk" | "cli";
 
+export type PermissionMode = "plan" | "acceptEdits" | "fullAuto";
+
+/**
+ * OpenAI-Compatible is an SDK-only chat provider; it cannot edit files or
+ * execute shell commands, so it declares no enforced autonomy/permission modes.
+ */
+export const SUPPORTED_PERMISSION_MODES: readonly PermissionMode[] = [];
+
 interface AIModelInfo {
   id: string;
   name: string;
@@ -46,6 +54,7 @@ interface AIProviderCapabilities {
   voiceMode: boolean;
   cancelSupport: boolean;
   modelListing: boolean;
+  supportedPermissionModes?: PermissionMode[];
 }
 
 interface AIFileAttachment {
@@ -68,6 +77,7 @@ interface AISessionConfig {
   temperature?: number;
   systemPrompt?: string;
   workingDirectory?: string;
+  permissionMode?: PermissionMode;
   providerConfig?: Record<string, unknown>;
 }
 
@@ -168,6 +178,7 @@ interface AIAgentProvider {
   attachFiles?(sessionId: string, files: AIFileAttachment[]): Promise<void>;
   getMode?(): ProviderMode;
   setMode?(mode: ProviderMode): void;
+  getSupportedPermissionModes?(mode?: ProviderMode): PermissionMode[];
   getCliLaunchSpec(): {
     binary: string;
     baseArgs?: string[];
@@ -741,6 +752,10 @@ class CodexProvider implements AIAgentProvider {
     return [...SUPPORTED_MODES];
   }
 
+  getSupportedPermissionModes(_mode?: ProviderMode): PermissionMode[] {
+    return [...SUPPORTED_PERMISSION_MODES];
+  }
+
   getDisplayName(): string {
     return DISPLAY_NAME;
   }
@@ -788,6 +803,11 @@ class CodexProvider implements AIAgentProvider {
   // ── Session Management ───────────────────────────────────────────────
 
   async createSession(config: AISessionConfig): Promise<AISession> {
+    if (config.permissionMode !== undefined) {
+      throw new Error(
+        `${DISPLAY_NAME} is chat-only (SDK mode) and does not support permissionMode '${String(config.permissionMode)}'.`,
+      );
+    }
     const id =
       (config.providerConfig?.["sessionId"] as string) || crypto.randomUUID();
     const now = new Date().toISOString();
@@ -984,6 +1004,7 @@ class CodexProvider implements AIAgentProvider {
       voiceMode: false,
       cancelSupport: mode === "sdk",
       modelListing: true,
+      supportedPermissionModes: this.getSupportedPermissionModes(mode),
     };
   }
 
@@ -1026,6 +1047,11 @@ class CodexProvider implements AIAgentProvider {
     config: Partial<AISessionConfig>,
   ): Promise<void> {
     const session = this.getSession(sessionId);
+    if (config.permissionMode !== undefined) {
+      throw new Error(
+        `${DISPLAY_NAME} is chat-only (SDK mode) and does not support permissionMode '${String(config.permissionMode)}'.`,
+      );
+    }
     Object.assign(session.config, config);
     session.updatedAt = new Date().toISOString();
   }
